@@ -176,23 +176,78 @@ impl HostFileTool {
 
     async fn read_pdf(&self, input: &Value, path: &Path) -> Result<ToolOutput, String> {
         text_files::check(&self.name, input)?;
-        if input.get("pages").is_some() {
-            return Err(
-                "pages needs PDF page rendering, which this host does not provide; omit pages to read the whole PDF"
-                    .into(),
-            );
-        }
+        let requested = crate::tools::pdf::requested(input)?;
         if input.get("offset").is_some() || input.get("limit").is_some() {
             return Err(
                 "offset and limit apply to text lines or notebook cells; use pages for PDF files"
                     .into(),
             );
         }
+        let Some(pdf) = self.files.read_pdf(path, requested).await? else {
+            if requested.is_some() {
+                return Err(
+                    "pages needs PDF page rendering, which this host does not provide; omit pages to read the whole PDF"
+                        .into(),
+                );
+            }
+            return self.read_document(path, text_files::MAX_PDF_BYTES).await;
+        };
+        let (first, last) = match crate::tools::pdf::plan(requested, pdf.page_count, pdf.size)? {
+            crate::tools::pdf::Plan::Document if pdf.images.is_empty() => {
+                return self
+                    .read_document(path, crate::tools::pdf::MAX_DOCUMENT_BYTES)
+                    .await;
+            }
+            crate::tools::pdf::Plan::Document => {
+                return Err(format!(
+                    "PDF renderer returned {} pages for a {}-page document it should attach whole",
+                    pdf.images.len(),
+                    pdf.page_count
+                ));
+            }
+            crate::tools::pdf::Plan::Render { first, last } => (first, last),
+        };
+        if pdf.images.len() != (last - first + 1) as usize {
+            return Err(format!(
+                "PDF renderer returned {} pages for pages {first}-{last}",
+                pdf.images.len()
+            ));
+        }
+        let mut content = Vec::new();
+        if requested.is_none()
+            && let Some(text) = crate::tools::pdf::more(pdf.page_count, last)
+        {
+            content.push(ToolOutputContent::InputText { text });
+        }
+        for (page, image) in (first..=last).zip(&pdf.images) {
+            content.push(ToolOutputContent::InputText {
+                text: crate::tools::pdf::page_label(page, pdf.page_count),
+            });
+            content.push(ToolOutputContent::InputImage {
+                image_url: format!("data:image/jpeg;base64,{image}"),
+                detail: ImageDetail::Auto,
+            });
+        }
+        Ok(crate::claude_output::media(content).with_metadata(json!({
+            "kind": "pdf",
+            "total_pages": pdf.page_count,
+            "first_page": first,
+            "last_page": last,
+        })))
+    }
+
+    async fn read_document(&self, path: &Path, limit: u64) -> Result<ToolOutput, String> {
         let bytes = self
             .files
             .read_bytes(path)
             .await?
             .ok_or_else(|| self.missing())?;
+        if bytes.len() as u64 > limit {
+            return Err(format!(
+                "PDF is {} bytes, over the {limit}-byte limit for attaching it whole",
+                bytes.len()
+            ));
+        }
         let text = text_files::pdf_read(path, &bytes)?;
         let content = match crate::sim::mutated(crate::sim::Mutation::HostReadPdfDropped) {
             true => vec![ToolOutputContent::InputText { text }],

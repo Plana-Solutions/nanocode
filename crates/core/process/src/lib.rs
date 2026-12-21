@@ -265,6 +265,13 @@ pub trait ForegroundExecutor: Send + Sync {
     ) -> ProcessFuture<'a, Result<ForegroundOutput, String>>;
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PdfPages {
+    pub page_count: u32,
+    pub size: u64,
+    pub images: Vec<String>,
+}
+
 pub trait FileHost: Send + Sync {
     fn read<'a>(&'a self, path: &'a Path) -> ProcessFuture<'a, Result<Option<String>, String>>;
     fn write<'a>(
@@ -304,6 +311,13 @@ pub trait FileHost: Send + Sync {
             })?;
             self.write(path, contents).await
         })
+    }
+    fn read_pdf<'a>(
+        &'a self,
+        _path: &'a Path,
+        _range: Option<(u32, u32)>,
+    ) -> ProcessFuture<'a, Result<Option<PdfPages>, String>> {
+        Box::pin(async { Ok(None) })
     }
 }
 

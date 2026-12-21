@@ -4,6 +4,7 @@ pub mod host;
 mod html;
 pub mod image;
 pub mod input;
+pub mod pdf;
 pub mod tasks;
 pub mod text_files;
 pub mod turndown;

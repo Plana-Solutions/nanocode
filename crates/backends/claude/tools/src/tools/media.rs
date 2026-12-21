@@ -16,9 +16,7 @@ const MAX_IMAGE: usize = 5 * 1024 * 1024;
 const MAX_IMAGE_EDGE: u32 = 2576;
 const TARGET_RAW_IMAGE: usize = MAX_IMAGE / 4 * 3;
 const MAX_MEDIA: usize = 20 * 1024 * 1024;
-const PDF_PAGES_AT_ONCE: u32 = 10;
-const PDF_PAGES_PER_READ: u32 = 20;
-const PDFINFO_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_PDF_SOURCE: u64 = 100 * 1024 * 1024;
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_BLOCKS: usize = 256;
 
@@ -70,13 +68,10 @@ pub(crate) fn read(
                 .into(),
         );
     }
-    if pdf && input.get("pages").is_none() {
-        return read_whole_pdf(path, options, session).map(Some);
+    if pdf {
+        return read_pdf(path, &prefix[..count], input, options, session).map(Some);
     }
     let bytes = read_bytes(path, MAX_SOURCE)?;
-    if pdf {
-        return read_pdf(&bytes, input, options, session).map(Some);
-    }
     if is_image {
         let block = image_block(&bytes)?;
         return Ok(Some(
@@ -184,98 +179,42 @@ fn fit_within(width: u32, height: u32) -> (u32, u32) {
     (width.max(1.0) as u32, height.max(1.0) as u32)
 }
 
-fn page_range(input: &Value, total: u32) -> Result<(u32, u32), String> {
-    let Some(value) = input.get("pages") else {
-        if total > 10 {
-            return Err(format!(
-                "PDF has {total} pages; specify pages (maximum 20 per request)"
-            ));
-        }
-        return Ok((1, total));
-    };
-    let value = value
-        .as_str()
-        .ok_or("invalid pages; use a page or inclusive range such as 1-5")?;
-    if value.len() > 32 {
-        return Err("invalid pages".into());
-    }
-    let mut parts = value.split('-');
-    let start = parts
-        .next()
-        .and_then(|s| s.parse::<u32>().ok())
-        .ok_or("invalid pages")?;
-    let end = match parts.next() {
-        Some(s) => s.parse::<u32>().map_err(|_| "invalid pages")?,
-        None => start,
-    };
-    if parts.next().is_some() || start == 0 || end < start || end > total {
-        return Err(format!("pages must be within 1-{total}"));
-    }
-    if end - start >= 20 {
-        return Err("PDF reads are limited to 20 pages per request".into());
-    }
-    Ok((start, end))
-}
-
-fn read_whole_pdf(
-    path: &Path,
-    options: &MediaReadOptions,
-    session: Option<&SessionEnvironment>,
-) -> Result<ToolOutput, String> {
-    let mut info = Command::new(&options.pdfinfo);
-    info.arg(path).env("LC_ALL", "C");
-    SessionEnvironment::apply_or_clear(session, &mut info);
-    let pages = helper(&mut info, 16 * 1024, Instant::now() + PDFINFO_TIMEOUT)
-        .ok()
-        .and_then(|info| {
-            String::from_utf8(info).ok()?.lines().find_map(|l| {
-                l.strip_prefix("Pages:")
-                    .and_then(|n| n.trim().parse::<u32>().ok())
-            })
-        });
-    if let Some(pages) = pages.filter(|&n| n > PDF_PAGES_AT_ONCE) {
-        return Err(format!(
-            "This PDF has {pages} pages, which is too many to read at once. Use the pages parameter to read specific page ranges (e.g., pages: \"1-5\"). Maximum {PDF_PAGES_PER_READ} pages per request."
-        ));
-    }
-    let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(|e| format!("read: {e}"))?
-        .take(super::text_files::MAX_PDF_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("read: {e}"))?;
-    let text = super::text_files::pdf_read(path, &bytes)?;
-    Ok(ToolOutput::content(vec![
-        ToolResultBlock::Text { text },
-        ToolResultBlock::Document {
-            file_data: format!("data:application/pdf;base64,{}", STANDARD.encode(&bytes)),
-        },
-    ])
-    .with_metadata(json!({"kind":"pdf","bytes":bytes.len()})))
-}
-
 fn read_pdf(
-    bytes: &[u8],
+    path: &Path,
+    prefix: &[u8],
     input: &Value,
     options: &MediaReadOptions,
     session: Option<&SessionEnvironment>,
 ) -> Result<ToolOutput, String> {
-    if !bytes.starts_with(b"%PDF-") {
-        return Err("invalid PDF header".into());
+    let requested = super::pdf::requested(input)?;
+    if !prefix.starts_with(b"%PDF-") {
+        super::text_files::pdf_read(path, prefix)?;
     }
-
     let mut snapshot =
         nanocode_platform::TemporaryFile::new().map_err(|e| format!("PDF snapshot: {e}"))?;
-    snapshot
-        .write_all(bytes)
-        .map_err(|e| format!("PDF snapshot: {e}"))?;
+    let size = std::io::copy(
+        &mut File::open(path)
+            .map_err(|e| format!("read: {e}"))?
+            .take(MAX_PDF_SOURCE + 1),
+        &mut snapshot,
+    )
+    .map_err(|e| format!("PDF snapshot: {e}"))?;
+    if size > MAX_PDF_SOURCE {
+        return Err(format!(
+            "PDF exceeds {} MiB limit",
+            MAX_PDF_SOURCE / (1024 * 1024)
+        ));
+    }
     snapshot.flush().map_err(|e| format!("PDF snapshot: {e}"))?;
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut info = Command::new(&options.pdfinfo);
     info.arg(snapshot.path()).env("LC_ALL", "C");
     SessionEnvironment::apply_or_clear(session, &mut info);
-    let info = helper(&mut info, 16 * 1024, deadline)?;
-    let info = String::from_utf8(info).map_err(|_| "pdfinfo returned invalid text")?;
+    let info = match helper(&mut info, 16 * 1024, deadline) {
+        Ok(info) => String::from_utf8(info).map_err(|_| "pdfinfo returned invalid text")?,
+        Err(_) if requested.is_none() => return read_document(path, snapshot.path()),
+        Err(error) => return Err(error),
+    };
     if info
         .lines()
         .any(|l| l.starts_with("Encrypted:") && l.split_whitespace().nth(1) != Some("no"))
@@ -288,11 +227,18 @@ fn read_pdf(
             l.strip_prefix("Pages:")
                 .and_then(|n| n.trim().parse::<u32>().ok())
         })
-        .filter(|&n| n > 0)
-        .ok_or("PDF has no readable pages")?;
-    let (first, last) = page_range(input, pages)?;
+        .unwrap_or(0);
+    let (first, last) = match super::pdf::plan(requested, pages, size)? {
+        super::pdf::Plan::Document => return read_document(path, snapshot.path()),
+        super::pdf::Plan::Render { first, last } => (first, last),
+    };
     let mut blocks = Vec::new();
-    let mut size = 0;
+    if requested.is_none()
+        && let Some(text) = super::pdf::more(pages, last)
+    {
+        blocks.push(ToolResultBlock::Text { text });
+    }
+    let mut rendered = 0;
     for page in first..=last {
         let mut render = Command::new(&options.pdftoppm);
         render
@@ -310,18 +256,35 @@ fn read_pdf(
             .env("LC_ALL", "C");
         SessionEnvironment::apply_or_clear(session, &mut render);
         let raster = helper(&mut render, MAX_IMAGE, deadline)?;
-        size += raster.len();
-        if size > MAX_MEDIA {
+        rendered += raster.len();
+        if rendered > MAX_MEDIA {
             return Err("PDF rendered output exceeds 20 MiB; request fewer pages".into());
         }
         blocks.push(ToolResultBlock::Text {
-            text: format!("PDF page {page} of {pages}\n"),
+            text: super::pdf::page_label(page, pages),
         });
         blocks.push(image_block(&raster)?);
     }
     Ok(ToolOutput::content(blocks).with_metadata(
         json!({"kind":"pdf","total_pages":pages,"first_page":first,"last_page":last}),
     ))
+}
+
+fn read_document(path: &Path, snapshot: &Path) -> Result<ToolOutput, String> {
+    let mut bytes = Vec::new();
+    File::open(snapshot)
+        .map_err(|e| format!("read: {e}"))?
+        .take(super::text_files::MAX_PDF_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("read: {e}"))?;
+    let text = super::text_files::pdf_read(path, &bytes)?;
+    Ok(ToolOutput::content(vec![
+        ToolResultBlock::Text { text },
+        ToolResultBlock::Document {
+            file_data: format!("data:application/pdf;base64,{}", STANDARD.encode(&bytes)),
+        },
+    ])
+    .with_metadata(json!({"kind":"pdf","bytes":bytes.len()})))
 }
 
 fn helper(command: &mut Command, max: usize, deadline: Instant) -> Result<Vec<u8>, String> {
