@@ -380,3 +380,49 @@ pub(super) fn check_pdf_reaches_wire(
     }
     Ok(())
 }
+
+pub(super) fn check_pdf_estimate(
+    seed: u64,
+    stats: &mut PromptCacheStats,
+    digest: &mut u64,
+) -> Result<(), String> {
+    use nanocode_backend_pi::{PiContent, PiMessage, estimate_model_messages_tokens};
+
+    let mut rng = Rng::derive(seed ^ 0x7064_6602, "pi_pdf_estimate");
+    let mut pdf = b"%PDF-1.7\n1 0 obj << /Type /Page >> endobj\nstream\n".to_vec();
+    while pdf.len() < 1 << 20 {
+        pdf.extend_from_slice(&rng.draw().to_le_bytes());
+    }
+    let data = STANDARD.encode(&pdf);
+    let messages = [PiMessage::User {
+        content: vec![
+            PiContent::Text {
+                text: "read the scan".to_owned(),
+            },
+            PiContent::File {
+                mime_type: PDF_MIME_TYPE.to_owned(),
+                data: data.clone(),
+                filename: Some("scan.pdf".to_owned()),
+            },
+        ],
+    }];
+    let by_length = u64::try_from(data.len() / 4).unwrap_or(u64::MAX);
+    let gemma = estimate_model_messages_tokens("gemma-4-31b-it", &messages);
+    let claude = estimate_model_messages_tokens(CLAUDE_MODEL, &messages);
+    if gemma.saturating_mul(1000) > by_length {
+        return Err(format!(
+            "pi pdf estimate (pi_gemma_file_estimated): gemma receives a notice for a {} byte PDF but it estimated {gemma} tokens",
+            data.len()
+        ));
+    }
+    if claude <= gemma || claude.saturating_mul(10) > by_length {
+        return Err(format!(
+            "pi pdf estimate (pi_file_estimated_by_length): a one-page {} byte PDF estimated {claude} tokens",
+            data.len()
+        ));
+    }
+    *digest = fnv(*digest, &gemma.to_le_bytes());
+    *digest = fnv(*digest, &claude.to_le_bytes());
+    stats.pi_checks += 1;
+    Ok(())
+}

@@ -119,7 +119,7 @@ fn inline_data(mime_type: &str, data: &str) -> Value {
     })
 }
 
-fn reads_pdf(model: &str) -> bool {
+pub(crate) fn reads_pdf(model: &str) -> bool {
     !normalize_model_id(model)
         .to_ascii_lowercase()
         .starts_with("gemma")

@@ -123,6 +123,25 @@ fn file_label(filename: Option<&str>) -> &str {
         .unwrap_or("an attached file")
 }
 
+pub(crate) fn sends_file(model: &str, mime_type: &str) -> bool {
+    mime_type == PDF_MIME_TYPE
+        && (crate::google::reads_pdf(model)
+            || crate::sim::mutated(crate::sim::Mutation::GemmaFileEstimated))
+}
+
+fn pdf_chars(data: &str) -> usize {
+    if crate::sim::mutated(crate::sim::Mutation::FileEstimatedByLength) {
+        return data.len();
+    }
+    nanocode_sys::base64::STANDARD
+        .decode(data)
+        .ok()
+        .and_then(|bytes| nanocode_image::pdf_pages(&bytes))
+        .map_or(data.len(), |pages| {
+            pages.saturating_mul(IMAGE_CHARS + nanocode_image::PDF_PAGE_TEXT_TOKENS * 4)
+        })
+}
+
 pub(crate) fn file_notice(mime_type: &str, filename: Option<&str>) -> String {
     format!(
         "[file omitted: this model cannot read {} ({mime_type})]",
@@ -405,17 +424,26 @@ pub fn has_preservable_reasoning(content: &[PiContent], provider: ProviderKind) 
 
 #[must_use]
 pub fn estimate_messages_tokens(messages: &[PiMessage]) -> u64 {
+    estimate_tokens(None, messages)
+}
+
+#[must_use]
+pub fn estimate_model_messages_tokens(model: &str, messages: &[PiMessage]) -> u64 {
+    estimate_tokens(Some(model), messages)
+}
+
+fn estimate_tokens(model: Option<&str>, messages: &[PiMessage]) -> u64 {
     let mut chars = 0usize;
     for msg in messages {
         match msg {
             PiMessage::User { content } | PiMessage::Assistant { content, .. } => {
                 for block in content {
-                    chars += estimate_block_chars(block);
+                    chars += estimate_block_chars(model, block);
                 }
             }
             PiMessage::ToolResult { content, .. } => {
                 for block in content {
-                    chars += estimate_block_chars(block);
+                    chars += estimate_block_chars(model, block);
                 }
             }
         }
@@ -454,11 +482,20 @@ pub fn canonicalize_json(value: Value) -> Value {
     }
 }
 
-fn estimate_block_chars(block: &PiContent) -> usize {
+const IMAGE_CHARS: usize = 4800;
+
+fn estimate_block_chars(model: Option<&str>, block: &PiContent) -> usize {
     match block {
         PiContent::Text { text } => text.len(),
-        PiContent::Image { .. } => 4800,
-        PiContent::File { data, .. } => data.len(),
+        PiContent::Image { .. } => IMAGE_CHARS,
+        PiContent::File {
+            mime_type,
+            filename,
+            ..
+        } if model.is_some_and(|model| !sends_file(model, mime_type)) => {
+            file_notice(mime_type, filename.as_deref()).len()
+        }
+        PiContent::File { data, .. } => pdf_chars(data),
         PiContent::Thinking { thinking, .. } => thinking.len(),
         PiContent::RedactedThinking { data } => data.len() / 4,
         PiContent::ReasoningItem { .. } => 512,

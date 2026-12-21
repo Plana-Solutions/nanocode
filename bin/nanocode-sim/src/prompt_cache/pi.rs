@@ -1990,5 +1990,6 @@ pub fn run(
     check_upstream_pi_defaults_and_wire(seed, stats, digest)?;
     check_pi_google_upstream_alignment(seed, stats, digest)?;
     pdf::check_pdf_reaches_wire(seed, stats, digest)?;
+    pdf::check_pdf_estimate(seed, stats, digest)?;
     Ok(())
 }
