@@ -266,10 +266,15 @@ pub trait ForegroundExecutor: Send + Sync {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PdfPages {
-    pub page_count: u32,
-    pub size: u64,
-    pub images: Vec<String>,
+pub enum PdfPages {
+    Document {
+        page_count: u32,
+        data: String,
+    },
+    Images {
+        page_count: u32,
+        images: Vec<String>,
+    },
 }
 
 pub trait FileHost: Send + Sync {

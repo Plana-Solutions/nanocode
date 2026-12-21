@@ -14,7 +14,7 @@ use crate::tools::{
     text_files,
 };
 use nanocode_agent_core::input::ImageDetail;
-use nanocode_process_contracts::{FileHost, ForegroundCommand, ForegroundExecutor};
+use nanocode_process_contracts::{FileHost, ForegroundCommand, ForegroundExecutor, PdfPages};
 use nanocode_sync::future::{AbortHandle, abortable};
 use nanocode_sync::{Atom, Signal};
 use nanocode_sys::base64::STANDARD;
@@ -190,38 +190,51 @@ impl HostFileTool {
                         .into(),
                 );
             }
-            return self.read_document(path, text_files::MAX_PDF_BYTES).await;
+            let bytes = self
+                .files
+                .read_bytes(path)
+                .await?
+                .ok_or_else(|| self.missing())?;
+            return Self::document(path, &bytes);
         };
-        let (first, last) = match crate::tools::pdf::plan(requested, pdf.page_count, pdf.size)? {
-            crate::tools::pdf::Plan::Document if pdf.images.is_empty() => {
-                return self
-                    .read_document(path, crate::tools::pdf::MAX_DOCUMENT_BYTES)
-                    .await;
+        let (page_count, images) = match pdf {
+            PdfPages::Document { page_count, data } => {
+                let limit = crate::tools::pdf::MAX_DOCUMENT_BYTES;
+                if requested.is_some()
+                    || page_count == 0
+                    || page_count > crate::tools::pdf::PAGES_AT_ONCE
+                {
+                    return Err(
+                        "PDF renderer returned a document instead of requested pages".into(),
+                    );
+                }
+                if data.len() as u64 > limit.div_ceil(3) * 4 {
+                    return Err("PDF exceeds the whole-document limit. Use pages.".into());
+                }
+                let bytes = STANDARD.decode(&data).map_err(|_| "invalid PDF encoding")?;
+                if bytes.len() as u64 > limit {
+                    return Err("PDF exceeds the whole-document limit. Use pages.".into());
+                }
+                return Self::document(path, &bytes);
             }
-            crate::tools::pdf::Plan::Document => {
-                return Err(format!(
-                    "PDF renderer returned {} pages for a {}-page document it should attach whole",
-                    pdf.images.len(),
-                    pdf.page_count
-                ));
-            }
-            crate::tools::pdf::Plan::Render { first, last } => (first, last),
+            PdfPages::Images { page_count, images } => (page_count, images),
         };
-        if pdf.images.len() != (last - first + 1) as usize {
+        let (first, last) = crate::tools::pdf::range(requested, page_count)?;
+        if images.len() != (last - first + 1) as usize {
             return Err(format!(
                 "PDF renderer returned {} pages for pages {first}-{last}",
-                pdf.images.len()
+                images.len()
             ));
         }
         let mut content = Vec::new();
         if requested.is_none()
-            && let Some(text) = crate::tools::pdf::more(pdf.page_count, last)
+            && let Some(text) = crate::tools::pdf::more(page_count, last)
         {
             content.push(ToolOutputContent::InputText { text });
         }
-        for (page, image) in (first..=last).zip(&pdf.images) {
+        for (page, image) in (first..=last).zip(&images) {
             content.push(ToolOutputContent::InputText {
-                text: crate::tools::pdf::page_label(page, pdf.page_count),
+                text: crate::tools::pdf::page_label(page, page_count),
             });
             content.push(ToolOutputContent::InputImage {
                 image_url: format!("data:image/jpeg;base64,{image}"),
@@ -230,31 +243,20 @@ impl HostFileTool {
         }
         Ok(crate::claude_output::media(content).with_metadata(json!({
             "kind": "pdf",
-            "total_pages": pdf.page_count,
+            "total_pages": page_count,
             "first_page": first,
             "last_page": last,
         })))
     }
 
-    async fn read_document(&self, path: &Path, limit: u64) -> Result<ToolOutput, String> {
-        let bytes = self
-            .files
-            .read_bytes(path)
-            .await?
-            .ok_or_else(|| self.missing())?;
-        if bytes.len() as u64 > limit {
-            return Err(format!(
-                "PDF is {} bytes, over the {limit}-byte limit for attaching it whole",
-                bytes.len()
-            ));
-        }
-        let text = text_files::pdf_read(path, &bytes)?;
+    fn document(path: &Path, bytes: &[u8]) -> Result<ToolOutput, String> {
+        let text = text_files::pdf_read(path, bytes)?;
         let content = match crate::sim::mutated(crate::sim::Mutation::HostReadPdfDropped) {
             true => vec![ToolOutputContent::InputText { text }],
             false => vec![
                 ToolOutputContent::InputText { text },
                 ToolOutputContent::InputFile {
-                    file_data: format!("data:application/pdf;base64,{}", STANDARD.encode(&bytes)),
+                    file_data: format!("data:application/pdf;base64,{}", STANDARD.encode(bytes)),
                     filename: None,
                 },
             ],

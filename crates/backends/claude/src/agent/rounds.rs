@@ -983,7 +983,7 @@ pub(super) fn run_rounds<'a>(
                 conversation.advance_boundary();
                 let appended_tokens: u64 = pending[appended_start..]
                     .iter()
-                    .map(|msg| msg.with_json(estimate_text_tokens).unwrap_or(0))
+                    .map(|msg| msg.with_json(estimate_message_tokens).unwrap_or(0))
                     .fold(0u64, u64::saturating_add);
                 conversation.active_context_tokens = response
                     .usage

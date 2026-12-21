@@ -250,6 +250,8 @@ fn tail_start(bytes: &[u8], side: usize) -> usize {
     0
 }
 
+pub(crate) use event::estimate_message_tokens;
+
 pub(crate) fn estimate_text_tokens(text: &str) -> u64 {
     (utf16_units(text.as_bytes()) as u64).div_ceil(4)
 }

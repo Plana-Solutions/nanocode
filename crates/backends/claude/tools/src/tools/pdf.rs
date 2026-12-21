@@ -41,18 +41,23 @@ pub fn requested(input: &Value) -> Result<Option<(u32, u32)>, String> {
 }
 
 pub fn plan(requested: Option<(u32, u32)>, total: u32, size: u64) -> Result<Plan, String> {
+    let (first, last) = range(requested, total)?;
+    if requested.is_none() && total <= PAGES_AT_ONCE && size <= MAX_DOCUMENT_BYTES {
+        Ok(Plan::Document)
+    } else {
+        Ok(Plan::Render { first, last })
+    }
+}
+
+pub fn range(requested: Option<(u32, u32)>, total: u32) -> Result<(u32, u32), String> {
     if total == 0 {
         return Err("PDF has no readable pages".into());
     }
-    match requested {
-        Some((_, last)) if last > total => Err(format!("pages must be within 1-{total}")),
-        Some((first, last)) => Ok(Plan::Render { first, last }),
-        None if total <= PAGES_AT_ONCE && size <= MAX_DOCUMENT_BYTES => Ok(Plan::Document),
-        None => Ok(Plan::Render {
-            first: 1,
-            last: total.min(PAGES_AT_ONCE),
-        }),
+    let (first, last) = requested.unwrap_or((1, total.min(PAGES_AT_ONCE)));
+    if last > total {
+        return Err(format!("pages must be within 1-{total}"));
     }
+    Ok((first, last))
 }
 
 pub fn page_label(page: u32, total: u32) -> String {

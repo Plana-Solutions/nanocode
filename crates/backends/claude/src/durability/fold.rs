@@ -4288,12 +4288,12 @@ impl ClaudeFold {
         match &self.answered {
             Some(answered) if answered.tools && self.messages.len() > answered.at + 1 => {
                 let tokens = match self.messages.last() {
-                    Some(Kept::Raw(raw)) => crate::agent::estimate_text_tokens(&raw.json),
+                    Some(Kept::Raw(raw)) => crate::agent::estimate_message_tokens(&raw.json),
                     Some(Kept::Cold(block, slot)) => {
-                        crate::agent::estimate_text_tokens(&cold_raw(&block, slot).json())
+                        crate::agent::estimate_message_tokens(&cold_raw(&block, slot).json())
                     }
                     Some(Kept::Message(boxed)) => serde_json::to_string(&boxed.0)
-                        .map_or(0, |json| crate::agent::estimate_text_tokens(&json)),
+                        .map_or(0, |json| crate::agent::estimate_message_tokens(&json)),
                     Some(Kept::Indexed(_)) | None => 0,
                 };
                 answered.tokens.saturating_add(tokens)

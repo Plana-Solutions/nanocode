@@ -466,18 +466,8 @@ fn push_user_block(
             }
         }
         "document" => {
-            if block
-                .get("source")
-                .and_then(|source| source.get("type"))
-                .and_then(Value::as_str)
-                == Some("text")
-                && let Some(data) = block
-                    .get("source")
-                    .and_then(|source| source.get("data"))
-                    .and_then(Value::as_str)
-                && !data.is_empty()
-            {
-                pending.push(json!({ "type": "input_text", "text": data }));
+            if let Some(document) = translate_document_block(block) {
+                pending.push(document);
             }
         }
         "tool_result" => {
@@ -790,6 +780,20 @@ fn reconcile_input_items(input: Vec<Value>) -> Vec<Value> {
     out
 }
 
+fn translate_document_block(block: &Value) -> Option<Value> {
+    let source = block.get("source")?;
+    let data = source.get("data")?.as_str().filter(|s| !s.is_empty())?;
+    match source.get("type")?.as_str()? {
+        "text" => Some(json!({"type": "input_text", "text": data})),
+        "base64" if source.get("media_type")?.as_str()? == "application/pdf" => Some(json!({
+            "type": "input_file",
+            "filename": "document.pdf",
+            "file_data": format!("data:application/pdf;base64,{data}"),
+        })),
+        _ => None,
+    }
+}
+
 fn translate_image_block(block: &Value, detail: &str) -> Option<Value> {
     let source = block.get("source")?.as_object()?;
     let kind = source.get("type").and_then(Value::as_str)?;
@@ -830,10 +834,13 @@ fn translate_tool_result_content(content: Option<&Value>, image_detail: &str) ->
 }
 
 fn translate_tool_result_blocks(blocks: &[Value], image_detail: &str) -> Value {
-    let has_image = blocks
-        .iter()
-        .any(|block| block.get("type").and_then(Value::as_str) == Some("image"));
-    if has_image {
+    let has_media = blocks.iter().any(|block| {
+        matches!(
+            block.get("type").and_then(Value::as_str),
+            Some("image" | "document")
+        )
+    });
+    if has_media {
         let mut items = Vec::with_capacity(blocks.len());
         for block in blocks {
             match block.get("type").and_then(Value::as_str) {
@@ -847,6 +854,11 @@ fn translate_tool_result_blocks(blocks: &[Value], image_detail: &str) -> Value {
                 Some("image") => {
                     if let Some(image) = translate_image_block(block, image_detail) {
                         items.push(image);
+                    }
+                }
+                Some("document") => {
+                    if let Some(document) = translate_document_block(block) {
+                        items.push(document);
                     }
                 }
                 _ => {

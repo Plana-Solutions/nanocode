@@ -253,8 +253,10 @@ fn needs_event_sanitization(value: &Value) -> bool {
     match value {
         Value::Array(items) => items.iter().any(needs_event_sanitization),
         Value::Object(object) => {
-            if object.get("type").and_then(Value::as_str) == Some("image")
-                && let Some(source) = object.get("source").and_then(Value::as_object)
+            if matches!(
+                object.get("type").and_then(Value::as_str),
+                Some("image" | "document")
+            ) && let Some(source) = object.get("source").and_then(Value::as_object)
                 && source.get("type").and_then(Value::as_str) == Some("base64")
                 && source
                     .get("data")
@@ -288,8 +290,10 @@ fn sanitize_event_value_in_place(value: &mut Value) -> bool {
         }
         Value::Object(object) => {
             let mut changed = false;
-            if object.get("type").and_then(Value::as_str) == Some("image")
-                && let Some(source) = object.get_mut("source").and_then(Value::as_object_mut)
+            if matches!(
+                object.get("type").and_then(Value::as_str),
+                Some("image" | "document")
+            ) && let Some(source) = object.get_mut("source").and_then(Value::as_object_mut)
                 && source.get("type").and_then(Value::as_str) == Some("base64")
                 && let Some(data_len) = source
                     .get("data")
@@ -322,6 +326,16 @@ fn sanitize_event_value_in_place(value: &mut Value) -> bool {
         }
         _ => false,
     }
+}
+
+pub(crate) fn estimate_message_tokens(json: &str) -> u64 {
+    if json.contains(r#""base64""#)
+        && let Ok(mut message) = serde_json::from_str::<Value>(json)
+        && sanitize_event_value_in_place(&mut message)
+    {
+        return super::estimate_text_tokens(&message.to_string());
+    }
+    super::estimate_text_tokens(json)
 }
 
 fn sanitize_event_value<'a>(value: &'a Value) -> Cow<'a, Value> {
