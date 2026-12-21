@@ -1,9 +1,9 @@
+use crate::durability_rt::BlobUrl;
 use crate::{ContentBlock, Message, Role};
 use nanocode_agent_core::{
     NanocodeError, Result,
     input::{Prompt, PromptInput, PromptMessageRole, UserInput},
 };
-use crate::durability_rt::BlobUrl;
 #[cfg(not(nanocode_gates_only))]
 use nanocode_image::prepare_base64_images;
 use nanocode_sys::base64::STANDARD;
@@ -18,7 +18,7 @@ const IMAGE_PATCH: u32 = 28;
 const MAX_IMAGES: usize = 20;
 const MAX_TOTAL_BYTES: usize = 20 * 1024 * 1024;
 
-const MAX_DOCUMENT_BYTES: usize = 10 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES: usize = crate::tools::pdf::MAX_DOCUMENT_BYTES as usize;
 const MAX_FILENAME_BYTES: usize = 255;
 
 fn invalid(message: impl Into<String>) -> NanocodeError {

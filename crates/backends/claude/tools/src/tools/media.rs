@@ -16,7 +16,7 @@ const MAX_IMAGE: usize = 5 * 1024 * 1024;
 const MAX_IMAGE_EDGE: u32 = 2576;
 const TARGET_RAW_IMAGE: usize = MAX_IMAGE / 4 * 3;
 const MAX_MEDIA: usize = 20 * 1024 * 1024;
-const MAX_PDF_SOURCE: u64 = 100 * 1024 * 1024;
+const MAX_PDF_SOURCE: u64 = super::text_files::MAX_PDF_BYTES;
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_BLOCKS: usize = 256;
 
@@ -212,7 +212,9 @@ fn read_pdf(
     SessionEnvironment::apply_or_clear(session, &mut info);
     let info = match helper(&mut info, 16 * 1024, deadline) {
         Ok(info) => String::from_utf8(info).map_err(|_| "pdfinfo returned invalid text")?,
-        Err(_) if requested.is_none() => return read_document(path, snapshot.path()),
+        Err(_) if requested.is_none() && size <= super::pdf::MAX_DOCUMENT_BYTES => {
+            return read_document(path, snapshot.path());
+        }
         Err(error) => return Err(error),
     };
     if info
