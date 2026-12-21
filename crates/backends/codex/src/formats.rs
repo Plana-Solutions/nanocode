@@ -2,9 +2,9 @@ pub const INPUT_FILE_FAMILY: &str = "codex_input_file";
 
 pub const INPUT_FILE_VERSION: u8 = 1;
 
-const INPUT_FILE_RELEASES: [(u8, Option<&str>); 1] = [(INPUT_FILE_VERSION, None)];
+const INPUT_FILE_RELEASES: [(u8, Option<&str>); 1] = [(INPUT_FILE_VERSION, Some("build-2019262"))];
 
-pub const DEFAULT_INPUT_FILE: Option<u8> = None;
+pub const DEFAULT_INPUT_FILE: Option<u8> = Some(INPUT_FILE_VERSION);
 
 #[must_use]
 pub fn input_file_releases() -> Vec<(u8, Option<&'static str>)> {

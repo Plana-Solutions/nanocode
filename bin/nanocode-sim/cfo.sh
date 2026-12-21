@@ -982,7 +982,6 @@ default_table='
 1 canary_prompt_cache_codex_child_inherits_parent_session_cache_key canary:8 --scenario prompt_cache --mutation codex_child_inherits_parent_session_cache_key
 1 canary_prompt_cache_codex_stored_ws_renewal_drops_continuation canary:8 --scenario prompt_cache --mutation codex_stored_ws_renewal_drops_continuation
 1 canary_prompt_cache_codex_tool_file_omitted canary:8 --scenario prompt_cache --codex-input-files --mutation codex_tool_file_omitted
-1 canary_prompt_cache_codex_input_file_ungated canary:8 --scenario prompt_cache --mutation codex_input_file_ungated
 1 canary_prompt_cache_codex_anthropic_file_dropped canary:8 --scenario prompt_cache --mutation codex_anthropic_file_dropped
 1 canary_prompt_cache_codex_file_estimated_by_length canary:8 --scenario prompt_cache --mutation codex_file_estimated_by_length
 1 canary_prompt_cache_codex_retained_file_uncharged canary:8 --scenario prompt_cache --mutation codex_retained_file_uncharged

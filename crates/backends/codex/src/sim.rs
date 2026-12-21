@@ -109,7 +109,7 @@ pub fn mutated(mutation: Mutation) -> bool {
 }
 
 static INPUT_FILES_RELEASED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+    std::sync::atomic::AtomicBool::new(crate::formats::DEFAULT_INPUT_FILE.is_some());
 
 pub fn release_input_files(released: bool) {
     INPUT_FILES_RELEASED.store(released, Ordering::SeqCst);
